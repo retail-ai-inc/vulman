@@ -6,6 +6,8 @@
 
 ## Download
 
+<!-- vulman-downloads-start -->
+<!-- vulman-downloads-version: v2.0.0 -->
 Download **v2.0.0**, extract the archive, and launch Vulman. No Go installation or compilation is required.
 
 | Platform | Download | Start |
@@ -15,6 +17,7 @@ Download **v2.0.0**, extract the archive, and launch Vulman. No Go installation 
 | Linux | [x64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-linux-amd64.tar.gz) · [ARM64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-linux-arm64.tar.gz) | Run `./vulman` from the extracted folder. |
 
 Requires macOS 13+, WebView2 Runtime on Windows, or GTK4 and WebKitGTK 6.0 on Linux. See the [release notes](https://github.com/retail-ai-inc/vulman/releases/tag/v2.0.0) for first-launch guidance and [SHA-256 checksums](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/SHA256SUMS) to verify your download.
+<!-- vulman-downloads-end -->
 
 ## Build from source
 
@@ -272,14 +275,18 @@ For Actions builds, set **`VULMAN_GOOGLE_OAUTH_CLIENT_JSON`** as a repository se
 
 ### Automatic GitHub releases
 
+Pull requests run release-tooling/UI tests, Go static/race checks, and packaging checks for every platform. Set **Release checks** as a required check in your branch rules to enforce them before merging.
+
 Update the UI version in `cmd/vulman/ui/index.html`, update `CFBundleShortVersionString` and increment `CFBundleVersion` in `packaging/macos/Info.plist`. Commit and push, then push a matching tag:
 
 ```sh
-git tag -a v2.0.0 -m "Vulman v2.0.0"
-git push origin v2.0.0
+git tag -a v2.0.1 -m "Vulman v2.0.1"
+git push origin v2.0.1
 ```
 
-GitHub Actions runs checks and publishes macOS, Windows, and Linux binaries with `SHA256SUMS` using the built-in `GITHUB_TOKEN`.
+Actions publishes all platform binaries and `SHA256SUMS`, then verifies published digests and download URLs before opening a README update PR. Merge that PR to activate the links; version bumps do not change them. Enable **Allow GitHub Actions to create and approve pull requests** in **Settings → Actions → General**. The workflow uses `GITHUB_TOKEN` and does not auto-merge.
+
+For recovery, open **Actions → Release → Run workflow** on the default branch, enter an existing tag, and choose **release** to rebuild/publish or **readme** to verify existing downloads and retry only the README PR. Recovery preserves the tag's source commit; source-code fixes require a new tag. Failed uploads retain their draft, and published assets are never overwritten.
 
 ### Platform packaging
 
