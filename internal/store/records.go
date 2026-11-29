@@ -18,7 +18,7 @@ import (
 
 const (
 	recordsBucket    = "records-v2"
-	recordsSchema    = 2
+	recordsSchema    = 5
 	findingChunkSize = 256
 	logChunkSize     = 64
 )

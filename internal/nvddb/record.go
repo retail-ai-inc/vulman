@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"vulman/internal/apperror"
+	"vulman/internal/cvss"
 )
 
 const Filename = "vulman-nvd.db"
@@ -21,10 +22,9 @@ type Reference struct {
 	URL string `json:"url"`
 }
 type Metric struct {
-	CVSSData struct {
-		BaseScore    float64 `json:"baseScore"`
-		BaseSeverity string  `json:"baseSeverity"`
-	} `json:"cvssData"`
+	Source   string    `json:"source,omitempty"`
+	Type     string    `json:"type,omitempty"`
+	CVSSData cvss.Data `json:"cvssData"`
 }
 type Criteria struct {
 	Vulnerable     bool   `json:"vulnerable"`

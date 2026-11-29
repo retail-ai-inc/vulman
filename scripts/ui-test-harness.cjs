@@ -12,6 +12,7 @@ const bundledLocalizations = Object.fromEntries(
 function app(byName, sourcePath = path.join(__dirname, '../cmd/vulman/ui/app.js')) {
   const elements = new Map();
   const document = {
+    documentElement: {lang:'en'},
     querySelector(selector) {
       if (!elements.has(selector)) elements.set(selector, {listeners:{}, querySelector() {return null;}, querySelectorAll() {return [];}, addEventListener(type,callback) {this.listeners[type]=callback;}, setAttribute(name,value) {this[name]=value;}, insertAdjacentHTML(position,html) {this.insertedHTML=html;}, innerHTML:''});
       return elements.get(selector);

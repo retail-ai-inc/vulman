@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"vulman/internal/apperror"
+	"vulman/internal/cvss"
+	"vulman/internal/projectcontext"
 )
 
 type Asset struct {
@@ -23,23 +25,24 @@ type Asset struct {
 }
 
 type Finding struct {
-	GeneratedLockfile bool     `json:"generated_lockfile,omitempty"`
-	ID                string   `json:"id"`
-	AssetID           string   `json:"asset_id"`
-	ScanTarget        string   `json:"scan_target,omitempty"`
-	ScanRepository    string   `json:"scan_repository,omitempty"`
-	ScanPath          string   `json:"scan_path,omitempty"`
-	Component         string   `json:"component"`
-	Version           string   `json:"version"`
-	Title             string   `json:"title"`
-	Description       string   `json:"description"`
-	Severity          string   `json:"severity"`
-	Score             float64  `json:"score"`
-	Sources           []string `json:"sources"`
-	References        []string `json:"references"`
-	FixedVersions     []string `json:"fixed_versions"`
-	Match             string   `json:"match"`
-	Aliases           []string `json:"aliases"`
+	CVSS              []cvss.Assessment `json:"cvss,omitempty"`
+	GeneratedLockfile bool              `json:"generated_lockfile,omitempty"`
+	ID                string            `json:"id"`
+	AssetID           string            `json:"asset_id"`
+	ScanTarget        string            `json:"scan_target,omitempty"`
+	ScanRepository    string            `json:"scan_repository,omitempty"`
+	ScanPath          string            `json:"scan_path,omitempty"`
+	Component         string            `json:"component"`
+	Version           string            `json:"version"`
+	Title             string            `json:"title"`
+	Description       string            `json:"description"`
+	Severity          string            `json:"severity"`
+	Score             float64           `json:"score"`
+	Sources           []string          `json:"sources"`
+	References        []string          `json:"references"`
+	FixedVersions     []string          `json:"fixed_versions"`
+	Match             string            `json:"match"`
+	Aliases           []string          `json:"aliases"`
 }
 
 type Run struct {
@@ -158,6 +161,8 @@ type Project struct {
 	ID               string                    `json:"id"`
 	Name             string                    `json:"name"`
 	Description      string                    `json:"description"`
+	Criticality      string                    `json:"criticality,omitempty"`
+	Environment      string                    `json:"environment,omitempty"`
 	Repository       string                    `json:"repository"`
 	RepositoryURLs   []string                  `json:"repository_urls,omitempty"`
 	LocalPath        string                    `json:"local_path"`
@@ -199,6 +204,7 @@ func (p *Project) MarkOutdatedComponents() {
 }
 
 type Settings struct {
+	EPSSUpdateSchedule    string            `json:"epss_update_schedule"`
 	OSVUpdateSchedule     string            `json:"osv_update_schedule"`
 	OSVEcosystems         []string          `json:"osv_ecosystems"`
 	NVDUpdateSchedule     string            `json:"nvd_update_schedule"`
@@ -249,11 +255,12 @@ func CacheLimits(s Settings) (uint64, uint64) {
 
 func Defaults() State {
 	return State{Projects: []Project{}, Settings: Settings{
-		OSVUpdateSchedule: "daily",
-		NVDUpdateSchedule: "daily",
-		CVEUpdateSchedule: "daily",
-		CacheHours:        6,
-		CacheMaxEntries:   DefaultCacheMaxEntries, CacheMaxMiB: DefaultCacheMaxMiB,
+		OSVUpdateSchedule:  "daily",
+		EPSSUpdateSchedule: "daily",
+		NVDUpdateSchedule:  "daily",
+		CVEUpdateSchedule:  "daily",
+		CacheHours:         6,
+		CacheMaxEntries:    DefaultCacheMaxEntries, CacheMaxMiB: DefaultCacheMaxMiB,
 		Language: "en", Sources: map[string]bool{"nvd": true, "cve": true, "osv": false},
 		NVDURL: DefaultNVDURL,
 		CVEURL: DefaultCVEURL, OSVURL: DefaultOSVURL,
@@ -335,6 +342,12 @@ func (p Project) Repositories() []string {
 }
 
 func ValidateProject(p *Project) error {
+	criticality, environment, err := projectcontext.Normalize(p.Criticality, p.Environment)
+	if err != nil {
+		return err
+	}
+	p.Criticality, p.Environment = criticality, environment
+
 	if p.Assets == nil {
 		p.Assets = []Asset{}
 	}

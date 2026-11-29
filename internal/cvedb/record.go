@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"vulman/internal/apperror"
+	"vulman/internal/cvss"
 )
 
 const Filename = "vulman-cve.db"
@@ -15,25 +16,28 @@ const Filename = "vulman-cve.db"
 var validID = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,19}$`)
 
 type Record struct {
-	ID         string    `json:"id"`
-	State      string    `json:"state"`
-	Title      string    `json:"title,omitempty"`
-	References []string  `json:"references,omitempty"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	CheckedAt  time.Time `json:"checked_at"`
+	CVSS       []cvss.Assessment `json:"cvss,omitempty"`
+	ID         string            `json:"id"`
+	State      string            `json:"state"`
+	Title      string            `json:"title,omitempty"`
+	References []string          `json:"references,omitempty"`
+	UpdatedAt  time.Time         `json:"updated_at"`
+	CheckedAt  time.Time         `json:"checked_at"`
 }
 
 // Parse retains the fields used for enrichment, including rejection state.
 func Parse(data []byte) (Record, error) {
 	type container struct {
+		cvss.CVEContainer
 		Title      string
 		References []struct{ URL string }
 	}
 	var raw struct {
 		Metadata struct {
-			ID      string `json:"cveId"`
-			State   string
-			Updated string `json:"dateUpdated"`
+			ID        string `json:"cveId"`
+			State     string
+			Updated   string `json:"dateUpdated"`
+			Published string `json:"datePublished"`
 		} `json:"cveMetadata"`
 		Containers struct {
 			CNA container
@@ -60,7 +64,12 @@ func Parse(data []byte) (Record, error) {
 	}
 	r := Record{ID: raw.Metadata.ID, State: raw.Metadata.State, UpdatedAt: updated, Title: raw.Containers.CNA.Title}
 	seen := make(map[string]bool)
-	for _, c := range append([]container{raw.Containers.CNA}, raw.Containers.ADP...) {
+	for index, c := range append([]container{raw.Containers.CNA}, raw.Containers.ADP...) {
+		kind := "CNA"
+		if index > 0 {
+			kind = "ADP"
+		}
+		r.CVSS = cvss.Merge(r.CVSS, cvss.FromCVE(r.ID, raw.Metadata.Published, raw.Metadata.Updated, kind, c.CVEContainer))
 		for _, ref := range c.References {
 			if ref.URL != "" && !seen[ref.URL] {
 				seen[ref.URL] = true
