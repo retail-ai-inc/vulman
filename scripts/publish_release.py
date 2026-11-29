@@ -14,8 +14,9 @@ import release
 
 
 class APIError(RuntimeError):
-    def __init__(self, status):
-        super().__init__(f'GitHub returned HTTP {status}; publication stopped safely.')
+    def __init__(self, status, method=None, path=None):
+        endpoint = f' ({method} {path.split("?", 1)[0]})' if method and path else ''
+        super().__init__(f'GitHub returned HTTP {status}{endpoint}; publication stopped safely.')
         self.status = status
 
 
@@ -43,14 +44,18 @@ class GitHub:
             headers['Content-Type'] = content_type
             if isinstance(data, dict):
                 data = json.dumps(data).encode()
-        request = Request((self.upload_base if upload else self.base) + path, data=data, method=method, headers=headers)
+        # GitHub returns 404 for a repository metadata URL with a trailing
+        # slash. Keep '/' as the internal root sentinel, but use the canonical
+        # /repos/{owner}/{repo} endpoint on the wire.
+        endpoint = '' if path == '/' else path
+        request = Request((self.upload_base if upload else self.base) + endpoint, data=data, method=method, headers=headers)
 
         # Authenticated requests never follow redirects to another service.
         try:
             with build_opener(NoRedirect).open(request, timeout=120) as response:
                 return json.load(response) if response.status != 204 else None
         except HTTPError as error:
-            raise APIError(error.code) from None
+            raise APIError(error.code, method, path) from None
 
 
 def check_tag(client, tag, commit):
