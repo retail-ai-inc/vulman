@@ -39,12 +39,13 @@ const (
 var ErrMissingWorkspaceFiles = apperror.New("vulman_db_and_vulman_key_must_both_exist_and_contain_data", "vulman.db and vulman.key must both exist and contain data")
 
 type Paths struct {
-	Database string `json:"database"`
-	Key      string `json:"key"`
+	Database       string `json:"database"`
+	Key            string `json:"key"`
+	Infrastructure string `json:"infrastructure"`
 }
 
 func (s *Store) Paths() Paths {
-	return Paths{Database: s.db.Path(), Key: filepath.Join(s.root.Name(), keyFile)}
+	return Paths{Database: s.db.Path(), Key: filepath.Join(s.root.Name(), keyFile), Infrastructure: filepath.Join(s.root.Name(), "vulman-infra.db")}
 }
 
 func Open(dir string) (*Store, error) {
@@ -213,6 +214,9 @@ func (s *Store) initialize(create bool) error {
 		legacy := tx.Bucket([]byte("state"))
 		migrating = legacy.Bucket([]byte(recordsBucket)) == nil && len(legacy.Get([]byte("v1"))) != 0
 		if err := s.migrateRecords(tx); err != nil {
+			return err
+		}
+		if err := s.removeDetectedCloudConnection(tx); err != nil {
 			return err
 		}
 

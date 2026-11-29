@@ -206,6 +206,15 @@ func (d *Desktop) ChangeDataDirectory(path string) (resultErr error) {
 	d.storageWarning = warning
 
 	if next != nil {
+		d.clearCloudDraftsLocked()
+		if d.infra != nil {
+			if err := d.infra.Close(); err != nil {
+				log.Printf("Closing previous infrastructure workspace: %v", err)
+			}
+
+			d.infra, d.infraStore = nil, nil
+		}
+
 		d.engine.Close()
 		if err := d.store.Close(); err != nil {
 			log.Printf("Closing previous workspace: %v", err)
@@ -222,10 +231,15 @@ func (d *Desktop) close() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.closed = true
+	d.clearCloudDraftsLocked()
+	var infraErr error
+	if d.infra != nil {
+		infraErr = d.infra.Close()
+	}
 
 	if d.engine != nil {
 		d.engine.Close()
 	}
 
-	return d.store.Close()
+	return errors.Join(infraErr, d.store.Close())
 }

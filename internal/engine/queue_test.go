@@ -436,6 +436,26 @@ func TestStaleQueueControlsCannotAlterAnAssessmentAfterAutomaticStart(t *testing
 
 	id := waitControlStatus(t, s, "queued").Runs[0].ID
 	nvd.release()
+	// The fixture imports every NVD year and the CPE dictionary. Wait for
+	// that work before applying the short HTTP-start deadline below.
+	importDeadline := time.Now().Add(10 * time.Second)
+	for {
+		stats, err := e.NVD.Stats()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !stats.Running {
+			if !stats.Initialized || stats.Phase != "complete" {
+				t.Fatal("fixture NVD import did not complete", stats.Phase)
+			}
+			break
+		}
+		if time.Now().After(importDeadline) {
+			t.Fatal("fixture NVD import did not finish")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
 	signalControl(t, started)
 	p := waitControlStatus(t, s, "running")
 	if p.Runs[0].Mode != "refresh" || p.Runs[0].Severity != "HIGH" {

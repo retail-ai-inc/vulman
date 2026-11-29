@@ -16,6 +16,23 @@ import (
 func (s *Store) migrateRecords(tx *bolt.Tx) error {
 	bucket := tx.Bucket([]byte("state"))
 	if root := bucket.Bucket([]byte(recordsBucket)); root != nil {
+		// Only the encrypted manifest changes. Payload identities and AEAD
+		// associated data remain compatible, and existing chunks stay untouched.
+		// Older binaries reject the current schema instead of silently stripping
+		// newer provenance metadata, EPSS settings or project context.
+		var manifest recordManifest
+		if err := s.readRecord(root, []byte("manifest"), "manifest", &manifest); err != nil {
+			return err
+		}
+		if manifest.Schema >= 2 && manifest.Schema < recordsSchema {
+			manifest.Schema = recordsSchema
+			if err := s.writeRecord(root, []byte("manifest"), "manifest", manifest); err != nil {
+				return err
+			}
+			if _, err := bucket.NextSequence(); err != nil {
+				return err
+			}
+		}
 		return s.initializeRevisions(tx, root)
 	}
 	state, err := s.readLegacy(tx)
@@ -32,7 +49,7 @@ func (s *Store) migrateRecords(tx *bolt.Tx) error {
 	// Older builds decrypt v1 and expect an object. An encrypted JSON string
 	// fails that validation, preventing them from loading an empty workspace or
 	// writing a stale legacy snapshot over the current records.
-	marker, err := json.Marshal("This workspace uses Vulman record storage format 2. Open it with a compatible Vulman version.")
+	marker, err := json.Marshal("This workspace uses Vulman record storage format 5. Open it with a compatible Vulman version.")
 	if err != nil {
 		return err
 	}

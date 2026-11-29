@@ -138,6 +138,11 @@ func run() (err error) {
 			SetDirectory(directory).CanChooseDirectories(true).CanChooseFiles(false).
 			PromptForSingleSelection()
 	}
+	desktop.chooseJSONFile = func(title string) (string, error) {
+		return app.Dialog.OpenFile().AttachToWindow(window).SetTitle(title).
+			CanChooseDirectories(false).CanChooseFiles(true).AddFilter("JSON", "*.json").
+			PromptForSingleSelection()
+	}
 
 	select {
 	case <-termination:

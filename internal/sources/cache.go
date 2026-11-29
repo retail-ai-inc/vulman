@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"vulman/internal/apperror"
+	"vulman/internal/cvss"
 	"vulman/internal/model"
 	"vulman/internal/store"
 	"vulman/internal/workflow"
@@ -294,9 +295,15 @@ func (c *Client) OSV(ctx context.Context, a model.Asset, s model.Settings, repor
 	return c.query(ctx, "osv", a, s, reports)
 }
 
+// CVE retains the original enrichment API for callers that only need references.
 func (c *Client) CVE(ctx context.Context, id string, s model.Settings, reports ...func(model.SyncProgress)) (string, []string, error) {
+	title, refs, _, err := c.CVEDetails(ctx, id, s, reports...)
+	return title, refs, err
+}
+
+func (c *Client) CVEDetails(ctx context.Context, id string, s model.Settings, reports ...func(model.SyncProgress)) (string, []string, []cvss.Assessment, error) {
 	if len(id) < 4 || id[:4] != "CVE-" {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	if c.usesLocalCVE(s) {
 		return c.localCVE(ctx, id, s, reports)
@@ -304,7 +311,7 @@ func (c *Client) CVE(ctx context.Context, id string, s model.Settings, reports .
 
 	ctx = withRequest(ctx, "cve", "", reports)
 	result := c.cached(ctx, cacheKey("cve", s.CVEURL, id), s, func() (json.RawMessage, bool, error) {
-		title, refs, err := c.fetchCVE(ctx, id, s)
+		title, refs, assessments, err := c.fetchCVE(ctx, id, s)
 		if err != nil {
 			return nil, false, err
 		}
@@ -312,7 +319,8 @@ func (c *Client) CVE(ctx context.Context, id string, s model.Settings, reports .
 		b, err := json.Marshal(struct {
 			Title      string
 			References []string
-		}{title, refs})
+			CVSS       []cvss.Assessment `json:"cvss,omitempty"`
+		}{title, refs, assessments})
 		return b, false, err
 	}, reports)
 
@@ -321,13 +329,14 @@ func (c *Client) CVE(ctx context.Context, id string, s model.Settings, reports .
 	var record struct {
 		Title      string
 		References []string
+		CVSS       []cvss.Assessment `json:"cvss,omitempty"`
 	}
 
 	if len(result.entry.Data) > 0 {
 		if err := json.Unmarshal(result.entry.Data, &record); err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 	}
 
-	return record.Title, record.References, result.err
+	return record.Title, record.References, record.CVSS, result.err
 }

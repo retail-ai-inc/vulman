@@ -9,6 +9,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"vulman/internal/apperror"
+	"vulman/internal/cvss"
 )
 
 const Filename = "vulman-osv.db"
@@ -29,6 +30,7 @@ type Event struct {
 }
 
 type Affected struct {
+	Severity []cvss.OSVSeverity               `json:"severity,omitempty"`
 	Package  struct{ Name, Ecosystem string } `json:"package"`
 	Versions []string                         `json:"versions"`
 	Ranges   []struct {
@@ -41,14 +43,16 @@ type Affected struct {
 }
 
 type Record struct {
-	SchemaVersion string     `json:"schema_version"`
-	ID            string     `json:"id"`
-	Modified      time.Time  `json:"modified"`
-	Withdrawn     string     `json:"withdrawn"`
-	Summary       string     `json:"summary"`
-	Details       string     `json:"details"`
-	Aliases       []string   `json:"aliases"`
-	Affected      []Affected `json:"affected"`
+	Published     string             `json:"published,omitempty"`
+	Severity      []cvss.OSVSeverity `json:"severity,omitempty"`
+	SchemaVersion string             `json:"schema_version"`
+	ID            string             `json:"id"`
+	Modified      time.Time          `json:"modified"`
+	Withdrawn     string             `json:"withdrawn"`
+	Summary       string             `json:"summary"`
+	Details       string             `json:"details"`
+	Aliases       []string           `json:"aliases"`
+	Affected      []Affected         `json:"affected"`
 	References    []struct {
 		URL string `json:"url"`
 	} `json:"references"`

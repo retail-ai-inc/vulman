@@ -11,6 +11,8 @@ import (
 
 	"vulman/internal/apperror"
 	"vulman/internal/cvedb"
+	"vulman/internal/cvss"
+	"vulman/internal/epssdb"
 	"vulman/internal/model"
 	"vulman/internal/nvddb"
 	"vulman/internal/osvdb"
@@ -21,21 +23,23 @@ import (
 )
 
 type Engine struct {
-	OSV            *osvdb.Updater
-	lastOSVAttempt time.Time
-	NVD            *nvddb.Updater
-	lastNVDAttempt time.Time
-	CVE            *cvedb.Updater
-	cveClose       sync.Once
-	lastCVEAttempt time.Time
-	Store          *store.Store
-	Sources        *sources.Client
-	ctx            context.Context
-	cancel         context.CancelFunc
-	wg             sync.WaitGroup
-	mu             sync.Mutex
-	closed         bool
-	active         map[string]activeRun
+	EPSS            *epssdb.Updater
+	lastEPSSAttempt time.Time
+	OSV             *osvdb.Updater
+	lastOSVAttempt  time.Time
+	NVD             *nvddb.Updater
+	lastNVDAttempt  time.Time
+	CVE             *cvedb.Updater
+	cveClose        sync.Once
+	lastCVEAttempt  time.Time
+	Store           *store.Store
+	Sources         *sources.Client
+	ctx             context.Context
+	cancel          context.CancelFunc
+	wg              sync.WaitGroup
+	mu              sync.Mutex
+	closed          bool
+	active          map[string]activeRun
 }
 
 type activeRun struct {
@@ -66,7 +70,13 @@ func New(s *store.Store) (*Engine, error) {
 		return nil, errors.Join(apperror.Newf("open_osv", "could not open the local OSV catalogue: %w", err), catalogue.Close(), nvd.Close())
 	}
 
+	epss, err := s.OpenEPSSDatabase()
+	if err != nil {
+		cancel()
+		return nil, errors.Join(apperror.New("epss_open", "Could not open the EPSS database"), catalogue.Close(), nvd.Close(), osv.Close())
+	}
 	e := &Engine{Store: s, Sources: sources.New(s), ctx: ctx, cancel: cancel, active: map[string]activeRun{}}
+	e.EPSS = epssdb.NewUpdater(epss)
 	e.OSV = osvdb.NewUpdater(osv)
 	e.Sources.LocalOSV = osv
 	e.CVE = cvedb.NewUpdater(catalogue)
@@ -106,7 +116,7 @@ func New(s *store.Store) (*Engine, error) {
 
 	if err != nil {
 		cancel()
-		return nil, errors.Join(err, e.CVE.Close(), e.NVD.Close(), e.OSV.Close())
+		return nil, errors.Join(err, e.CVE.Close(), e.NVD.Close(), e.OSV.Close(), e.EPSS.Close())
 	}
 
 	e.wg.Add(1)
@@ -121,6 +131,9 @@ func (e *Engine) Close() {
 	e.mu.Unlock()
 	e.wg.Wait()
 	e.cveClose.Do(func() {
+		if err := e.EPSS.Close(); err != nil {
+			log.Printf("Closing EPSS catalogue: %v", err)
+		}
 		if err := e.OSV.Close(); err != nil {
 			log.Printf("Closing OSV catalogue: %v", err)
 		}
@@ -142,6 +155,7 @@ func (e *Engine) loop() {
 		e.updateCVEDue(time.Now(), st.Settings)
 		e.updateNVDDue(time.Now(), st.Settings)
 		e.updateOSVDue(time.Now(), st)
+		e.updateEPSSDue(time.Now(), st.Settings)
 	}
 	for {
 		select {
@@ -155,6 +169,7 @@ func (e *Engine) loop() {
 			e.updateCVEDue(now, st.Settings)
 			e.updateNVDDue(now, st.Settings)
 			e.updateOSVDue(now, st)
+			e.updateEPSSDue(now, st.Settings)
 			for _, id := range dueProjects(st, now) {
 				_ = e.Start(id, "schedule")
 			}
@@ -450,6 +465,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 		failed := 0
 		type record struct {
 			title string
+			cvss  []cvss.Assessment
 			refs  []string
 			err   error
 		}
@@ -468,7 +484,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 			r, ok := cache[f.ID]
 			if !ok {
 				tracker.progress("cve", model.SyncProgress{Phase: "records", Item: f.ID, Processed: processed, Total: len(ids)})
-				r.title, r.refs, r.err = e.Sources.CVE(ctx, f.ID, s, report("cve"))
+				r.title, r.refs, r.cvss, r.err = e.Sources.CVEDetails(ctx, f.ID, s, report("cve"))
 				cache[f.ID] = r
 				processed++
 				tracker.progress("cve", model.SyncProgress{Phase: "records", Item: f.ID, Processed: processed, Total: len(ids)})
@@ -483,6 +499,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 				continue
 			}
 
+			f.CVSS = cvss.Merge(f.CVSS, r.cvss)
 			f.Sources = sources.Unique(f.Sources, "CVE")
 			f.References = sources.Unique(f.References, r.refs...)
 			if r.title != "" {
@@ -592,6 +609,8 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 	if len(preservedFindings) > 0 {
 		all = sources.Merge(append(all, preservedFindings...))
 	}
+
+	retainCVSSProvenance(all, p.Findings)
 
 	if control.Stopped() {
 		status = "stopped"

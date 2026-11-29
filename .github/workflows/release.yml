@@ -41,6 +41,8 @@ jobs:
         run: python scripts/release.py validate --tag "$RELEASE_TAG" --github-output "$GITHUB_OUTPUT"
       - name: Test release packaging and publication
         run: python -m unittest discover -s scripts -p 'test_release.py' -v
+      - name: Test Google sign-in build configuration
+        run: python -m unittest discover -s scripts -p 'test_google_oauth.py' -v
       - name: Test UI behavior
         run: node --test scripts/test-ui*.cjs
 
@@ -83,6 +85,10 @@ jobs:
           cache-dependency-path: |
             go.sum
             packaging/windows/go.sum
+      - name: Configure application Google sign-in
+        env:
+          VULMAN_GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.VULMAN_GOOGLE_OAUTH_CLIENT_JSON }}
+        run: python scripts/configure_google_oauth.py --from-env
       - name: Test Go behavior and recovery
         if: matrix.platform == 'macos'
         run: make test

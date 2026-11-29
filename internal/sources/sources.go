@@ -12,6 +12,7 @@ import (
 
 	"vulman/internal/apperror"
 	"vulman/internal/cvedb"
+	"vulman/internal/cvss"
 	"vulman/internal/model"
 	"vulman/internal/nvddb"
 	"vulman/internal/osvdb"
@@ -152,11 +153,17 @@ func nvdFinding(v nvdRecord, a model.Asset, match string) model.Finding {
 	if len(f.Title) > 180 {
 		f.Title = truncate(f.Title, 180) + "…"
 	}
+	scoreSelected := false
 	for _, k := range []string{"cvssMetricV40", "cvssMetricV31", "cvssMetricV30", "cvssMetricV2"} {
-		if ms := v.Metrics[k]; len(ms) > 0 {
-			f.Score = ms[0].CVSSData.BaseScore
-			f.Severity = model.Severity(f.Score)
-			break
+		for _, metric := range v.Metrics[k] {
+			f.CVSS = cvss.Merge(f.CVSS, cvss.FromData("NVD", v.ID, metric.Source, metric.Type, map[string]string{"cvssMetricV40": "4.0", "cvssMetricV31": "3.1", "cvssMetricV30": "3.0", "cvssMetricV2": "2.0"}[k], v.Published, v.LastModified, metric.CVSSData))
+		}
+		if ms := v.Metrics[k]; !scoreSelected && len(ms) > 0 && ms[0].CVSSData.BaseScore != nil {
+			if score := *ms[0].CVSSData.BaseScore; score >= 0 && score <= 10 {
+				scoreSelected = true
+				f.Score = score
+				f.Severity = model.Severity(score)
+			}
 		}
 	}
 	for _, r := range v.References {
@@ -174,6 +181,7 @@ func truncate(s string, n int) string {
 }
 
 type cveContainer struct {
+	cvss.CVEContainer
 	Title        string                         `json:"title"`
 	Descriptions []struct{ Lang, Value string } `json:"descriptions"`
 	References   []struct{ URL string }         `json:"references"`
@@ -182,33 +190,47 @@ type cveContainer struct {
 
 // CVE enriches identifiers discovered through NVD/OSV with the CNA record.
 // It deliberately preserves match confidence: an advisory is not proof of exposure.
-func (c *Client) fetchCVE(ctx context.Context, id string, s model.Settings) (string, []string, error) {
+func (c *Client) fetchCVE(ctx context.Context, id string, s model.Settings) (string, []string, []cvss.Assessment, error) {
 	var data struct {
-		CVEMetadata struct{ State string } `json:"cveMetadata"`
-		Containers  struct {
+		CVEMetadata struct {
+			State     string
+			ID        string `json:"cveId"`
+			Published string `json:"datePublished"`
+			Modified  string `json:"dateUpdated"`
+		} `json:"cveMetadata"`
+		Containers struct {
 			CNA cveContainer   `json:"cna"`
 			ADP []cveContainer `json:"adp"`
 		} `json:"containers"`
 	}
 	if !strings.HasPrefix(id, "CVE-") {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	if err := c.request(ctx, "GET", strings.TrimRight(s.CVEURL, "/")+"/"+url.PathEscape(id), nil, nil, &data); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
+	}
+	if data.CVEMetadata.ID != "" && data.CVEMetadata.ID != id {
+		return "", nil, nil, apperror.Newf("cve_invalid_record_id", "CVE returned an invalid record for %s", id)
 	}
 	if data.CVEMetadata.State == "REJECTED" {
-		return "", nil, ErrRejected
+		return "", nil, nil, ErrRejected
 	}
 	if data.CVEMetadata.State != "PUBLISHED" {
-		return "", nil, apperror.New("cve_returned_an_invalid_record", "CVE returned an invalid record")
+		return "", nil, nil, apperror.New("cve_returned_an_invalid_record", "CVE returned an invalid record")
 	}
 	refs := []string{}
-	for _, container := range append([]cveContainer{data.Containers.CNA}, data.Containers.ADP...) {
+	var assessments []cvss.Assessment
+	for index, container := range append([]cveContainer{data.Containers.CNA}, data.Containers.ADP...) {
+		kind := "CNA"
+		if index > 0 {
+			kind = "ADP"
+		}
+		assessments = cvss.Merge(assessments, cvss.FromCVE(id, data.CVEMetadata.Published, data.CVEMetadata.Modified, kind, container.CVEContainer))
 		for _, r := range container.References {
 			refs = Unique(refs, r.URL)
 		}
 	}
-	return data.Containers.CNA.Title, refs, nil
+	return data.Containers.CNA.Title, refs, assessments, nil
 }
 
 type osvRecord = osvdb.Record
@@ -265,6 +287,7 @@ func osvFinding(v osvRecord, a model.Asset) model.Finding {
 func OSVFinding(v osvdb.Record, a model.Asset) model.Finding {
 	sev := strings.ToUpper(v.DatabaseSpecific.Severity)
 	f := model.Finding{ID: v.ID, AssetID: a.ID, Component: a.Name, Version: a.Version, Title: v.Summary, Description: v.Details, Severity: sev, Sources: []string{"OSV"}, Match: "package", Aliases: v.Aliases, References: []string{}, FixedVersions: []string{}}
+	f.CVSS = cvss.FromOSV("OSV", v.ID, v.Published, v.Modified.Format(time.RFC3339Nano), "advisory", v.Severity)
 	if f.Title == "" {
 		f.Title = truncate(v.Details, 180)
 	}
@@ -281,6 +304,7 @@ func OSVFinding(v osvdb.Record, a model.Asset) model.Finding {
 		if osvdb.PackageName(a.Ecosystem, a2.Package.Name) != osvdb.PackageName(a.Ecosystem, a.Name) || a2.Package.Ecosystem != a.Ecosystem {
 			continue
 		}
+		f.CVSS = cvss.Merge(f.CVSS, cvss.FromOSV("OSV", v.ID, v.Published, v.Modified.Format(time.RFC3339Nano), a2.Package.Ecosystem+":"+a2.Package.Name, a2.Severity))
 		if f.Severity == "" {
 			f.Severity = strings.ToUpper(a2.EcosystemSpecific.Severity)
 		}
@@ -333,6 +357,7 @@ func Merge(all []model.Finding) []model.Finding {
 			old := &out[i]
 			// Preserve evidence from supplied lockfiles when reports are combined.
 			old.GeneratedLockfile = old.GeneratedLockfile && f.GeneratedLockfile
+			old.CVSS = cvss.Merge(old.CVSS, f.CVSS)
 			old.Sources = Unique(old.Sources, f.Sources...)
 			old.References = Unique(old.References, f.References...)
 			old.FixedVersions = Unique(old.FixedVersions, f.FixedVersions...)

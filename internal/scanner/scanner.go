@@ -15,11 +15,14 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"vulman/internal/apperror"
+	"vulman/internal/cvss"
 	"vulman/internal/model"
+	"vulman/internal/osvdb"
 	"vulman/internal/workflow"
 )
 
@@ -587,6 +590,10 @@ func parseNPM(data []byte) ([]model.Finding, error) {
 			var a struct {
 				Source                     any
 				Title, URL, Severity, Name string
+				CVSS                       struct {
+					Score        *float64
+					VectorString string
+				} `json:"cvss"`
 			}
 
 			if json.Unmarshal(via, &a) != nil || a.Title == "" {
@@ -601,7 +608,9 @@ func parseNPM(data []byte) ([]model.Finding, error) {
 				id = a.URL
 			}
 
-			out = append(out, finding("npm audit", "NPM-"+id, pkg, v.Range, a.Title, a.Severity, fix.Version, a.URL))
+			f := finding("npm audit", "NPM-"+id, pkg, v.Range, a.Title, a.Severity, fix.Version, a.URL)
+			f.CVSS = cvss.Merge([]cvss.Assessment{{Provider: "npm audit", Advisory: f.ID, Score: a.CVSS.Score, Vector: a.CVSS.VectorString, ScoreType: "reported"}})
+			out = append(out, f)
 		}
 
 		if before == len(out) {
@@ -658,7 +667,18 @@ func parseTrivy(data []byte) ([]model.Finding, error) {
 		SchemaVersion int
 		Results       []struct {
 			Target          string
-			Vulnerabilities []struct{ VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Title, Description, Severity, PrimaryURL string }
+			Vulnerabilities []struct {
+				VulnerabilityID, PkgName, InstalledVersion, FixedVersion, Title, Description, Severity, PrimaryURL string
+				PublishedDate, LastModifiedDate                                                                    string
+				CVSS                                                                                               map[string]struct {
+					V2Score   *float64
+					V2Vector  string
+					V3Score   *float64
+					V3Vector  string
+					V40Score  *float64
+					V40Vector string
+				}
+			}
 		}
 	}
 
@@ -674,6 +694,24 @@ func parseTrivy(data []byte) ([]model.Finding, error) {
 		for _, v := range r.Vulnerabilities {
 			f := finding("Trivy", v.VulnerabilityID, v.PkgName, v.InstalledVersion, v.Title, v.Severity, v.FixedVersion, v.PrimaryURL)
 			f.Description = v.Description
+			vendors := make([]string, 0, len(v.CVSS))
+			for vendor := range v.CVSS {
+				vendors = append(vendors, vendor)
+			}
+			sort.Strings(vendors)
+			for _, vendor := range vendors {
+				metric := v.CVSS[vendor]
+				for _, item := range []struct {
+					version, vector string
+					score           *float64
+				}{{"2.0", metric.V2Vector, metric.V2Score}, {"3.x", metric.V3Vector, metric.V3Score}, {"4.0", metric.V40Vector, metric.V40Score}} {
+					version := item.version
+					if exact := cvss.VectorVersion(item.vector); exact != "" {
+						version = exact
+					}
+					f.CVSS = cvss.Merge(f.CVSS, []cvss.Assessment{{Provider: "Trivy", Source: vendor, Advisory: v.VulnerabilityID, Version: version, Vector: item.vector, Score: item.score, ScoreType: "base", Published: v.PublishedDate, Modified: v.LastModifiedDate, TimestampScope: "advisory"}})
+				}
+			}
 			f.ScanPath = reportDirectory(r.Target)
 			out = append(out, f)
 		}
@@ -704,8 +742,18 @@ func parseSnyk(data []byte) ([]model.Finding, error) {
 			Error           any
 			Vulnerabilities []struct {
 				ID, PackageName, Version, Title, Severity string
-				FixedIn                                   []string
-				Identifiers                               struct{ CVE []string }
+				CVSSScore                                 *float64 `json:"cvssScore"`
+				CVSSV3                                    string   `json:"CVSSv3"`
+				PublicationTime                           string   `json:"publicationTime"`
+				ModificationTime                          string   `json:"modificationTime"`
+				CVSSDetails                               []struct {
+					Assigner string   `json:"assigner"`
+					Vector   string   `json:"cvssV3Vector"`
+					Score    *float64 `json:"cvssV3BaseScore"`
+					Modified string   `json:"modificationTime"`
+				} `json:"cvssDetails"`
+				FixedIn     []string
+				Identifiers struct{ CVE []string }
 			}
 		}
 
@@ -724,6 +772,10 @@ func parseSnyk(data []byte) ([]model.Finding, error) {
 			}
 
 			f := finding("Snyk", id, v.PackageName, v.Version, v.Title, v.Severity, "", "https://security.snyk.io/vuln/"+v.ID)
+			f.CVSS = cvss.Merge([]cvss.Assessment{{Provider: "Snyk", Advisory: v.ID, Score: v.CVSSScore, Vector: v.CVSSV3, ScoreType: "reported", Published: v.PublicationTime, Modified: v.ModificationTime, TimestampScope: "advisory"}})
+			for _, metric := range v.CVSSDetails {
+				f.CVSS = cvss.Merge(f.CVSS, []cvss.Assessment{{Provider: "Snyk", Advisory: v.ID, Source: metric.Assigner, Version: "3.x", Vector: metric.Vector, Score: metric.Score, ScoreType: "base", Published: v.PublicationTime, Modified: v.ModificationTime, SourceModified: metric.Modified, TimestampScope: "advisory"}})
+			}
 			f.FixedVersions = v.FixedIn
 			f.ScanPath = reportDirectory(doc.TargetFile)
 			out = append(out, f)
@@ -736,10 +788,7 @@ func parseSnyk(data []byte) ([]model.Finding, error) {
 func parseGoVulncheck(data []byte) ([]model.Finding, error) {
 	out := []model.Finding{}
 	dec := json.NewDecoder(bytes.NewReader(data))
-	advisories := map[string]struct {
-		Summary, Details string
-		Aliases          []string
-	}{}
+	advisories := map[string]osvdb.Record{}
 
 	count := 0
 	for {
@@ -747,11 +796,8 @@ func parseGoVulncheck(data []byte) ([]model.Finding, error) {
 			Config   json.RawMessage
 			Progress json.RawMessage
 			SBOM     json.RawMessage
-			OSV      *struct {
-				ID, Summary, Details string
-				Aliases              []string
-			}
-			Finding *struct {
+			OSV      *osvdb.Record
+			Finding  *struct {
 				OSV          string
 				FixedVersion string `json:"fixed_version"`
 				Trace        []struct{ Module, Version, Package, Function string }
@@ -775,10 +821,7 @@ func parseGoVulncheck(data []byte) ([]model.Finding, error) {
 
 		if msg.OSV != nil {
 			v := msg.OSV
-			advisories[v.ID] = struct {
-				Summary, Details string
-				Aliases          []string
-			}{v.Summary, v.Details, v.Aliases}
+			advisories[v.ID] = *v
 		}
 
 		if msg.Finding != nil {
@@ -802,6 +845,12 @@ func parseGoVulncheck(data []byte) ([]model.Finding, error) {
 
 			f := finding("govulncheck", id, pkg, version, a.Summary, "UNKNOWN", v.FixedVersion, "https://pkg.go.dev/vuln/"+v.OSV)
 			f.Description = a.Details
+			f.CVSS = cvss.FromOSV("govulncheck", a.ID, a.Published, a.Modified.Format(time.RFC3339Nano), "advisory", a.Severity)
+			for _, affected := range a.Affected {
+				if affected.Package.Ecosystem == "Go" && affected.Package.Name == pkg {
+					f.CVSS = cvss.Merge(f.CVSS, cvss.FromOSV("govulncheck", a.ID, a.Published, a.Modified.Format(time.RFC3339Nano), "Go:"+pkg, affected.Severity))
+				}
+			}
 			out = append(out, f)
 		}
 	}

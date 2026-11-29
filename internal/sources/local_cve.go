@@ -10,6 +10,7 @@ import (
 
 	"vulman/internal/apperror"
 	"vulman/internal/cvedb"
+	"vulman/internal/cvss"
 	"vulman/internal/model"
 	"vulman/internal/store"
 	"vulman/internal/workflow"
@@ -19,9 +20,9 @@ func (c *Client) usesLocalCVE(s model.Settings) bool {
 	return c.LocalCVE != nil && strings.TrimRight(s.CVEURL, "/") == model.DefaultCVEURL
 }
 
-func (c *Client) localCVE(ctx context.Context, id string, s model.Settings, reports []func(model.SyncProgress)) (string, []string, error) {
+func (c *Client) localCVE(ctx context.Context, id string, s model.Settings, reports []func(model.SyncProgress)) (string, []string, []cvss.Assessment, error) {
 	if err := workflow.Wait(ctx); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	r, found, err := c.LocalCVE.Lookup(id)
 	if err != nil {
@@ -46,9 +47,9 @@ func (c *Client) localCVE(ctx context.Context, id string, s model.Settings, repo
 		}
 		notify(reports, model.SyncProgress{Phase: phase, CacheStatus: status, CheckedAt: r.CheckedAt})
 		if r.State == "REJECTED" {
-			return "", nil, ErrRejected
+			return "", nil, nil, ErrRejected
 		}
-		return r.Title, r.References, stale
+		return r.Title, r.References, r.CVSS, stale
 	}
 	ctx = withRequest(ctx, "cve", "", reports)
 	result := c.cached(ctx, cacheKey("cve", s.CVEURL, id), s, func() (json.RawMessage, bool, error) {
@@ -70,7 +71,8 @@ func (c *Client) localCVE(ctx context.Context, id string, s model.Settings, repo
 		b, err := json.Marshal(struct {
 			Title      string
 			References []string
-		}{full.Title, full.References})
+			CVSS       []cvss.Assessment `json:"cvss,omitempty"`
+		}{full.Title, full.References, full.CVSS})
 		return b, false, err
 	}, reports)
 	// A durable record remains available if the shared query cache was evicted.
@@ -79,17 +81,18 @@ func (c *Client) localCVE(ctx context.Context, id string, s model.Settings, repo
 		result.entry = store.CachedResponse{CheckedAt: r.CheckedAt}
 		result.mode = "stale"
 		reportCache(result, reports)
-		return r.Title, r.References, result.err
+		return r.Title, r.References, r.CVSS, result.err
 	}
 	reportCache(result, reports)
 	var record struct {
 		Title      string
 		References []string
+		CVSS       []cvss.Assessment `json:"cvss,omitempty"`
 	}
 	if len(result.entry.Data) > 0 {
 		if err := json.Unmarshal(result.entry.Data, &record); err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 	}
-	return record.Title, record.References, result.err
+	return record.Title, record.References, record.CVSS, result.err
 }

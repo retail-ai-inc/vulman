@@ -14,6 +14,8 @@ import (
 	"vulman/internal/apperror"
 	"vulman/internal/cvedb"
 	"vulman/internal/engine"
+	"vulman/internal/epssdb"
+	"vulman/internal/infrastructure"
 	"vulman/internal/model"
 	"vulman/internal/nvddb"
 	"vulman/internal/osvdb"
@@ -24,15 +26,23 @@ import (
 
 // Desktop contains the operations exposed to the bundled interface.
 type Desktop struct {
-	mu                  sync.RWMutex
-	store               *store.Store
-	engine              *engine.Engine
-	closed              bool
-	workspaceGeneration uint64
-	defaultDirectory    string
-	storageWarning      string
-	openBrowser         func(string) error
-	chooseDirectory     func(title, directory string) (string, error)
+	mu                     sync.RWMutex
+	store                  *store.Store
+	engine                 *engine.Engine
+	infra                  *infrastructure.Engine
+	infraStore             *infrastructure.Store
+	closed                 bool
+	workspaceGeneration    uint64
+	defaultDirectory       string
+	storageWarning         string
+	openBrowser            func(string) error
+	chooseDirectory        func(title, directory string) (string, error)
+	chooseJSONFile         func(title string) (string, error)
+	cloudCancel            context.CancelFunc
+	cloudOperationID       uint64
+	cloudOperationDraft    string
+	cloudDrafts            map[string]*cloudDraft
+	applicationOAuthClient func() ([]byte, error)
 }
 
 type ScanRepository struct {
@@ -42,6 +52,7 @@ type ScanRepository struct {
 }
 
 type State struct {
+	EPSSDatabase           *epssdb.Stats        `json:"epss_database,omitempty"`
 	ScannerDefinitions     []scanner.Definition `json:"scanner_definitions"`
 	OSVDatabase            *osvdb.Stats         `json:"osv_database,omitempty"`
 	OSVEcosystemOptions    []string             `json:"osv_ecosystem_options,omitempty"`
@@ -120,6 +131,11 @@ func (d *Desktop) StateSince(since string) (_ State, resultErr error) {
 		}
 
 		result.OSVDatabase = &osvStats
+		epssStats, err := d.engine.EPSS.Stats()
+		if err != nil {
+			return State{}, apperror.New("epss_status", "Could not read the EPSS database status")
+		}
+		result.EPSSDatabase = &epssStats
 	}
 	if st := changes.View; st != nil {
 		result.ScannerDefinitions = scanner.Definitions()
@@ -173,6 +189,8 @@ type RepositoryScannerInput struct {
 type ProjectInput struct {
 	Name               string                   `json:"name"`
 	Description        string                   `json:"description"`
+	Criticality        *string                  `json:"criticality,omitempty"`
+	Environment        *string                  `json:"environment,omitempty"`
 	Repository         string                   `json:"repository"`
 	RepositoryURLs     []string                 `json:"repository_urls"`
 	LocalPath          string                   `json:"local_path"`
@@ -184,7 +202,14 @@ type ProjectInput struct {
 }
 
 func (in ProjectInput) project() model.Project {
-	return model.Project{Name: in.Name, Description: in.Description, Repository: in.Repository, RepositoryURLs: in.RepositoryURLs, LocalPath: in.LocalPath, ScanCode: in.ScanCode, Assets: in.Assets, Schedule: in.Schedule}
+	p := model.Project{Name: in.Name, Description: in.Description, Criticality: "normal", Repository: in.Repository, RepositoryURLs: in.RepositoryURLs, LocalPath: in.LocalPath, ScanCode: in.ScanCode, Assets: in.Assets, Schedule: in.Schedule}
+	if in.Criticality != nil {
+		p.Criticality = *in.Criticality
+	}
+	if in.Environment != nil {
+		p.Environment = *in.Environment
+	}
+	return p
 }
 
 func (d *Desktop) CreateProject(in ProjectInput) (_ model.Project, resultErr error) {
@@ -253,6 +278,15 @@ func (d *Desktop) UpdateProject(id string, in ProjectInput) (_ model.Project, re
 				return apperror.New("project_changed_reload_before_saving", "project changed; reload before saving")
 			}
 
+			// Smaller editing flows such as Add component omit context fields.
+			// Omission preserves context; an explicit empty value clears it.
+			if in.Criticality == nil {
+				p.Criticality = old.Criticality
+			}
+			if in.Environment == nil {
+				p.Environment = old.Environment
+			}
+
 			if (old.LocalPath != "" || len(old.Repositories()) > 0) && p.LocalPath == "" &&
 				!slices.ContainsFunc(p.Repositories(), func(url string) bool { return strings.TrimSpace(url) != "" }) {
 				p.ScanCode = false
@@ -270,6 +304,7 @@ func (d *Desktop) UpdateProject(id string, in ProjectInput) (_ model.Project, re
 			removeProjectResults(old, p)
 			old.Name = p.Name
 			old.Description = p.Description
+			old.Criticality, old.Environment = p.Criticality, p.Environment
 			old.Repository = p.Repository
 			old.RepositoryURLs = p.RepositoryURLs
 			old.LocalPath = p.LocalPath
@@ -630,6 +665,9 @@ func (d *Desktop) SaveSettings(in SettingsInput) (resultErr error) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	cfg := in.Settings
+	if cfg.EPSSUpdateSchedule != "" && cfg.EPSSUpdateSchedule != "off" && cfg.EPSSUpdateSchedule != "daily" {
+		return apperror.New("epss_schedule", "EPSS updates must be manual or daily")
+	}
 	if cfg.OSVUpdateSchedule != "" && cfg.OSVUpdateSchedule != "off" && cfg.OSVUpdateSchedule != "hourly" && cfg.OSVUpdateSchedule != "daily" {
 		return apperror.New("osv_database_schedule_must_be_manual_hourly_or_daily", "OSV database schedule must be manual, hourly, or daily")
 	}
@@ -716,6 +754,12 @@ func (d *Desktop) SaveSettings(in SettingsInput) (resultErr error) {
 			return err
 		}
 
+		if cfg.EPSSUpdateSchedule == "" {
+			cfg.EPSSUpdateSchedule = st.Settings.EPSSUpdateSchedule
+			if cfg.EPSSUpdateSchedule == "" {
+				cfg.EPSSUpdateSchedule = "daily"
+			}
+		}
 		if cfg.OSVUpdateSchedule == "" {
 			cfg.OSVUpdateSchedule = st.Settings.OSVUpdateSchedule
 			if cfg.OSVUpdateSchedule == "" {
