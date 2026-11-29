@@ -9,6 +9,8 @@ import struct
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 import zipfile
 
@@ -331,6 +333,27 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             client.request('GET', 'https://example.com/')
         self.assertIsNone(publish_release.NoRedirect().redirect_request(None, None, 302, '', {}, 'https://example.com/'))
+
+    def test_repository_metadata_uses_canonical_url_without_trailing_slash(self):
+        class Response(io.BytesIO):
+            status = 200
+        with patch.object(publish_release, 'build_opener') as opener:
+            opener.return_value.open.return_value = Response(b'{"default_branch":"main"}')
+            client = publish_release.GitHub(REPOSITORY, 'fixture')
+            self.assertEqual(client.request('GET', '/'), {'default_branch': 'main'})
+            request = opener.return_value.open.call_args.args[0]
+            self.assertEqual(request.full_url, 'https://api.github.com/repos/' + REPOSITORY)
+            self.assertEqual(request.method, 'GET')
+
+    def test_api_errors_identify_endpoint_without_credentials_or_query_strings(self):
+        with patch.object(publish_release, 'build_opener') as opener:
+            opener.return_value.open.side_effect = HTTPError('https://api.github.com', 404, 'Not found', {}, None)
+            client = publish_release.GitHub(REPOSITORY, 'secret-fixture')
+            with self.assertRaises(publish_release.APIError) as failure:
+                client.request('GET', '/contents/README.md?ref=private-query')
+            self.assertIn('GET /contents/README.md', str(failure.exception))
+            self.assertNotIn('secret-fixture', str(failure.exception))
+            self.assertNotIn('private-query', str(failure.exception))
 
 
 if __name__ == '__main__':
