@@ -65,11 +65,18 @@ class AppVersion(HTMLParser):
             self.values.append(data.strip())
 
 
-def validate(tag, root=ROOT):
-    core, _ = version(tag)
+def application_tag(root=ROOT):
     parser = AppVersion()
     parser.feed((root / 'cmd/vulman/ui/index.html').read_text(encoding='utf-8'))
-    if parser.values != [tag]:
+    if len(parser.values) != 1:
+        raise ValueError('Exactly one application version is required in the UI.')
+    version(parser.values[0])
+    return parser.values[0]
+
+
+def validate(tag, root=ROOT):
+    core, _ = version(tag)
+    if application_tag(root) != tag:
         raise ValueError(f'Update the UI version to {tag} before creating this tag.')
 
     with (root / 'packaging/macos/Info.plist').open('rb') as handle:

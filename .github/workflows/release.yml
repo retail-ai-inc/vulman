@@ -1,6 +1,19 @@
 name: Release
 
 on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to rebuild and recover (for example, v2.0.1)'
+        required: true
+        type: string
+      phase:
+        description: 'Rebuild/publish packages, or recover only the README links'
+        required: true
+        default: release
+        type: choice
+        options: [release, readme]
   push:
     tags:
       - 'v*'
@@ -9,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 defaults:
@@ -18,15 +31,20 @@ defaults:
 
 jobs:
   validate:
-    if: github.event.deleted == false
+    if: github.event_name != 'push' || github.event.deleted == false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      phase: ${{ steps.version.outputs.phase }}
+      tag: ${{ steps.version.outputs.tag }}
       commit: ${{ steps.version.outputs.commit }}
+      tooling-commit: ${{ steps.version.outputs.tooling-commit }}
       go-version: ${{ steps.version.outputs.go-version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.workflow_sha || github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -34,19 +52,21 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      - name: Check tag and application versions
+      - name: Resolve source and check application versions
         id: version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: python scripts/release.py validate --tag "$RELEASE_TAG" --github-output "$GITHUB_OUTPUT"
-      - name: Test release packaging and publication
-        run: python -m unittest discover -s scripts -p 'test_release.py' -v
-      - name: Test Google sign-in build configuration
-        run: python -m unittest discover -s scripts -p 'test_google_oauth.py' -v
+        run: python scripts/release_workflow.py --github-output "$GITHUB_OUTPUT"
+      - name: Test release tooling and Google sign-in configuration
+        run: python -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Check out the exact source commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.version.outputs.commit }}
+          persist-credentials: false
       - name: Test UI behavior
         run: node --test scripts/test-ui*.cjs
 
   build:
+    if: needs.validate.outputs.phase != 'readme'
     needs: validate
     strategy:
       fail-fast: false
@@ -66,7 +86,7 @@ jobs:
     timeout-minutes: 60
     env:
       GOTOOLCHAIN: local
-      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_TAG: ${{ needs.validate.outputs.tag }}
       SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
       BUILD_TARGET: ${{ matrix.target }}
       RELEASE_PLATFORM: ${{ matrix.platform }}
@@ -86,9 +106,13 @@ jobs:
             go.sum
             packaging/windows/go.sum
       - name: Configure application Google sign-in
+        if: github.event_name != 'pull_request'
         env:
           VULMAN_GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.VULMAN_GOOGLE_OAUTH_CLIENT_JSON }}
         run: python scripts/configure_google_oauth.py --from-env
+      - name: Check Go code
+        if: matrix.platform == 'macos'
+        run: make check
       - name: Test Go behavior and recovery
         if: matrix.platform == 'macos'
         run: make test
@@ -107,19 +131,39 @@ jobs:
           compression-level: 0
           retention-days: 30
 
-  publish:
+  checks:
+    name: Release checks
+    if: always()
     needs: [validate, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require successful validation and platform builds
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          PHASE: ${{ needs.validate.outputs.phase }}
+        run: |
+          test "$VALIDATE_RESULT" = success
+          if [ "$PHASE" = readme ]; then
+            test "$BUILD_RESULT" = skipped
+          else
+            test "$BUILD_RESULT" = success
+          fi
+
+  publish:
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.validate.outputs.phase == 'release'
+    needs: [validate, build, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     env:
-      RELEASE_TAG: ${{ github.ref_name }}
+      RELEASE_TAG: ${{ needs.validate.outputs.tag }}
       SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate.outputs.commit }}
+          ref: ${{ needs.validate.outputs.tooling-commit }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -135,3 +179,40 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/publish_release.py --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" --repository "$GITHUB_REPOSITORY"
+
+  readme:
+    name: Update verified download links
+    if: always() && !cancelled() && needs.validate.result == 'success' && (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.validate.outputs.phase == 'readme'))
+    needs: [validate, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+      SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.tooling-commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - if: needs.validate.outputs.phase == 'release'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist/release
+          merge-multiple: true
+      - name: Verify published assets and propose README update
+        if: needs.validate.outputs.phase == 'release'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/update_release_readme.py --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" --repository "$GITHUB_REPOSITORY"
+      - name: Recover README from verified published downloads
+        if: needs.validate.outputs.phase == 'readme'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/update_release_readme.py --download-published --tag "$RELEASE_TAG" --commit "$SOURCE_COMMIT" --repository "$GITHUB_REPOSITORY"
