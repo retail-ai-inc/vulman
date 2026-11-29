@@ -231,6 +231,12 @@ func TestUpgradeRemovesDetectedConnectionDataAndPreservesExplicitConnectionsAndF
 		}
 	}
 	after, err := s.Snapshot("", projects[0].ID)
+	// Upgrading this old schema invalidates the findings overlay cache once.
+	// Account for that revision while still comparing every saved project,
+	// finding and run field below.
+	for i := range before.Projects {
+		before.Projects[i].NetworkMap.FindingsRevision++
+	}
 	want, _ := json.Marshal([]any{before.Projects, before.Findings})
 	got, _ := json.Marshal([]any{after.Projects, after.Findings})
 	if err != nil || !bytes.Equal(got, want) {
