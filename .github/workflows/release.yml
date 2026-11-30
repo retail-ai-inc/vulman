@@ -15,6 +15,8 @@ on:
         type: choice
         options: [release, readme]
   push:
+    branches:
+      - main
     tags:
       - 'v*'
 
@@ -106,7 +108,7 @@ jobs:
             go.sum
             packaging/windows/go.sum
       - name: Configure application Google sign-in
-        if: github.event_name != 'pull_request'
+        if: needs.validate.outputs.phase == 'release'
         env:
           VULMAN_GOOGLE_OAUTH_CLIENT_JSON: ${{ secrets.VULMAN_GOOGLE_OAUTH_CLIENT_JSON }}
         run: python scripts/configure_google_oauth.py --from-env
@@ -151,7 +153,7 @@ jobs:
           fi
 
   publish:
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && needs.validate.outputs.phase == 'release'
+    if: ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch') && needs.validate.outputs.phase == 'release'
     needs: [validate, build, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -182,7 +184,7 @@ jobs:
 
   readme:
     name: Update verified download links
-    if: always() && !cancelled() && needs.validate.result == 'success' && (needs.publish.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.validate.outputs.phase == 'readme'))
+    if: always() && !cancelled() && needs.validate.result == 'success' && ((needs.validate.outputs.phase == 'release' && needs.publish.result == 'success') || (github.event_name == 'workflow_dispatch' && needs.validate.outputs.phase == 'readme'))
     needs: [validate, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 10

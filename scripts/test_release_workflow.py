@@ -44,9 +44,26 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_pr_checks_validate_proposed_version_without_requiring_a_tag(self):
         # PR payloads cannot opt out of build checks using manual-only inputs.
         result = self.prepare('pull_request', {'inputs': {'tag': 'v99.0.0', 'phase': 'readme'}}, 'refs/pull/12/merge')
-        self.assertEqual(result, {'tag': 'v2.0.1', 'commit': self.current, 'tooling-commit': self.current, 'go-version': '1.27.x', 'phase': 'release'})
-        with self.assertRaisesRegex(ValueError, 'merge commit'):
+        self.assertEqual(result, {'tag': 'v2.0.1', 'commit': self.current, 'tooling-commit': self.current, 'go-version': '1.27.x', 'phase': 'checks'})
+        with self.assertRaisesRegex(ValueError, 'event commit'):
             self.prepare('pull_request', {}, 'refs/pull/12/merge', self.old)
+
+    def test_main_push_checks_the_event_commit_without_resolving_or_creating_tags(self):
+        # A normal main push can carry an unreleased version and must never
+        # enter publishing or README recovery, even with manual-only inputs.
+        event = {'inputs': {'tag': 'v2.0.0', 'phase': 'readme'}}
+        tags = self.git('show-ref', '--tags')
+        result = self.prepare('push', event, 'refs/heads/main')
+        self.assertEqual(result, {'tag': 'v2.0.1', 'commit': self.current, 'tooling-commit': self.current, 'go-version': '1.27.x', 'phase': 'checks'})
+        self.assertEqual(self.git('show-ref', '--tags'), tags)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), self.current)
+        # If that version already has a tag, validation still checks the push
+        # commit instead of replacing it with the older tagged source.
+        self.metadata('v2.0.0')
+        self.current = self.commit()
+        self.assertEqual(self.prepare('push', {}, 'refs/heads/main')['commit'], self.current)
+        with self.assertRaisesRegex(ValueError, 'event commit'):
+            self.prepare('push', {}, 'refs/heads/main', self.old)
 
     def test_manual_recovery_resolves_annotated_tag_and_keeps_workflow_helpers_current(self):
         event = {'repository': {'default_branch': 'main'}, 'inputs': {'tag': 'v2.0.0'}}
@@ -66,6 +83,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.git('checkout', '-q', '--detach', self.old)
         result = self.prepare('push', {}, 'refs/tags/v2.0.0', self.old)
         self.assertEqual(result['commit'], self.old)
+        self.assertEqual(result['phase'], 'release')
         with self.assertRaisesRegex(ValueError, 'must match'):
             self.prepare('push', {}, 'refs/tags/v2.0.0', self.current)
 
@@ -79,8 +97,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.prepare('workflow_dispatch', event, 'refs/heads/main')
         self.assertEqual(self.git('tag', '--list'), 'v2.0.0')
 
-    def test_deleted_tags_branch_pushes_and_unsupported_events_are_rejected(self):
-        for name, event, ref in [('push', {'deleted': True}, 'refs/tags/v2.0.0'), ('push', {}, 'refs/heads/main'), ('pull_request_target', {}, 'refs/heads/main')]:
+    def test_deleted_refs_other_branch_pushes_and_unsupported_events_are_rejected(self):
+        for name, event, ref in [('push', {'deleted': True}, 'refs/tags/v2.0.0'), ('push', {'deleted': True}, 'refs/heads/main'), ('push', {}, 'refs/heads/develop'), ('pull_request_target', {}, 'refs/heads/main')]:
             with self.subTest(name=name, ref=ref), self.assertRaises(ValueError):
                 self.prepare(name, event, ref)
 
@@ -88,6 +106,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
         (self.root / 'packaging/macos/Info.plist').write_bytes(plistlib.dumps({'CFBundleShortVersionString': '0.0.0'}))
         with self.assertRaisesRegex(ValueError, 'CFBundleShortVersionString'):
             self.prepare('pull_request', {}, 'refs/pull/12/merge')
+        with self.assertRaisesRegex(ValueError, 'CFBundleShortVersionString'):
+            self.prepare('push', {}, 'refs/heads/main')
 
     def test_missing_or_duplicate_application_versions_are_rejected(self):
         ui = self.root / 'cmd/vulman/ui/index.html'
