@@ -11,3 +11,5 @@ Required GitHub Actions checks:
 
 Close this test PR after confirming that GitHub blocks merging while required
 checks are pending and permits merging only after they all pass.
+
+Other existing merge requirements, including approving reviews, still apply.
