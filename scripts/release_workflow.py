@@ -1,4 +1,4 @@
-"""Resolve PR checks or a release tag without executing code from a manual input."""
+"""Resolve validation checks or a release tag without executing code from a manual input."""
 
 import argparse
 import json
@@ -19,9 +19,10 @@ def prepare(event_name, event, ref, sha, root=release.ROOT):
     tooling = release.source_commit(git(root, 'rev-parse', 'HEAD'))
     sha = release.source_commit(sha)
     phase = 'release'
-    if event_name == 'pull_request':
+    if event_name == 'pull_request' or (event_name == 'push' and ref == 'refs/heads/main' and not event.get('deleted')):
         if tooling != sha:
-            raise ValueError('PR checks must use the checked-out merge commit.')
+            raise ValueError('Validation checks must use the checked-out event commit.')
+        phase = 'checks'
         tag = release.application_tag(root)
         commit, go = tooling, release.validate(tag, root)
     else:
@@ -36,7 +37,7 @@ def prepare(event_name, event, ref, sha, root=release.ROOT):
         elif event_name == 'push' and not event.get('deleted') and ref.startswith('refs/tags/'):
             tag = ref.removeprefix('refs/tags/')
         else:
-            raise ValueError('Only pull requests, version-tag pushes, and manual recovery are supported.')
+            raise ValueError('Only pull requests, main pushes, version-tag pushes, and manual recovery are supported.')
         if not isinstance(tag, str):
             raise ValueError('A version tag is required.')
         release.version(tag)

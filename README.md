@@ -275,7 +275,7 @@ For Actions builds, set **`VULMAN_GOOGLE_OAUTH_CLIENT_JSON`** as a repository se
 
 ### Automatic GitHub releases
 
-Pull requests run release-tooling/UI tests, Go static/race checks, and packaging checks for every platform. Set **Release checks** as a required check in your branch rules to enforce them before merging.
+Pull requests and pushes to `main` run release-tooling/UI tests, Go static/race checks, and packaging checks for every platform, without publishing releases or updating download links. Set **Release checks** as a required check in your branch rules to enforce them before merging.
 
 Update the UI version in `cmd/vulman/ui/index.html`, update `CFBundleShortVersionString` and increment `CFBundleVersion` in `packaging/macos/Info.plist`. Commit and push, then push a matching tag:
 
