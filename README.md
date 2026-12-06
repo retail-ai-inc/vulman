@@ -7,16 +7,16 @@
 ## Download
 
 <!-- vulman-downloads-start -->
-<!-- vulman-downloads-version: v2.0.0 -->
-Download **v2.0.0**, extract the archive, and launch Vulman. No Go installation or compilation is required.
+<!-- vulman-downloads-version: v2.0.1 -->
+Download **v2.0.1**, extract the archive, and launch Vulman. No Go installation or compilation is required.
 
 | Platform | Download | Start |
 | --- | --- | --- |
-| macOS | [Universal ZIP — Apple Silicon + Intel](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-macos-universal.zip) | Drag `Vulman.app` into Applications and open it. |
-| Windows | [x64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-windows-amd64.zip) · [ARM64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-windows-arm64.zip) | Open `Vulman.exe`. |
-| Linux | [x64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-linux-amd64.tar.gz) · [ARM64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/Vulman-v2.0.0-linux-arm64.tar.gz) | Run `./vulman` from the extracted folder. |
+| macOS | [Universal ZIP — Apple Silicon + Intel](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.1/Vulman-v2.0.1-macos-universal.zip) | Drag `Vulman.app` into Applications and open it. |
+| Windows | [x64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.1/Vulman-v2.0.1-windows-amd64.zip) · [ARM64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.1/Vulman-v2.0.1-windows-arm64.zip) | Open `Vulman.exe`. |
+| Linux | [x64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.1/Vulman-v2.0.1-linux-amd64.tar.gz) · [ARM64](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.1/Vulman-v2.0.1-linux-arm64.tar.gz) | Run `./vulman` from the extracted folder. |
 
-Requires macOS 13+, WebView2 Runtime on Windows, or GTK4 and WebKitGTK 6.0 on Linux. See the [release notes](https://github.com/retail-ai-inc/vulman/releases/tag/v2.0.0) and [SHA-256 checksums](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.0/SHA256SUMS).
+Requires macOS 13+, WebView2 Runtime on Windows, or GTK4 and WebKitGTK 6.0 on Linux. See the [release notes](https://github.com/retail-ai-inc/vulman/releases/tag/v2.0.1) and [SHA-256 checksums](https://github.com/retail-ai-inc/vulman/releases/download/v2.0.1/SHA256SUMS).
 <!-- vulman-downloads-end -->
 
 ## Build from source
