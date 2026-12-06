@@ -24,14 +24,16 @@
   <template id="project-form-template">
     <form>
       <div class="project-form-body">
-        <div class="form-grid">
-          <label><span data-t="projectName"></span><input name="name" required maxlength="120" placeholder="e.g. Customer platform"></label>
-          <label><span data-t="schedule"></span><select name="schedule"></select></label>
-          <label><span data-t="projectCriticality"></span><select name="criticality"></select></label>
-          <label><span data-t="projectEnvironment"></span><select name="environment"></select></label>
-          <label class="span-2"><span data-t="description"></span><textarea name="description" rows="2" maxlength="4000"></textarea></label>
+        <div class="project-details-card">
+          <div class="form-grid project-details-grid">
+            <label><span data-t="projectName"></span><input name="name" required maxlength="120" placeholder="e.g. Customer platform"></label>
+            <label><span data-t="schedule"></span><select name="schedule"></select></label>
+            <label><span data-t="projectCriticality"></span><select name="criticality"></select></label>
+            <label><span data-t="projectEnvironment"></span><select name="environment"></select></label>
+            <label class="project-details-description"><span data-t="description"></span><textarea name="description" rows="2" maxlength="4000"></textarea></label>
+          </div>
+          <p class="form-note project-details-hint" data-t="scheduleHint"></p>
         </div>
-        <p class="form-note" data-t="scheduleHint"></p>
         <section>
           <div class="section-heading">
             <div><h3 data-t="codeScanning"></h3><p data-t="scanRepositoryLocations"></p></div>
@@ -84,8 +86,9 @@
       <p class="workflow-failure-context" id="workflow-failure-context"></p>
       <p class="workflow-failure-progress" id="workflow-failure-progress"></p>
       <p class="workflow-failure-reason" id="workflow-failure-reason"></p>
+      <p id="workflow-failure-guidance" hidden></p>
     </div>
-    <div class="dialog-footer"><button type="button" class="button secondary close-dialog" data-t="close"></button></div>
+    <div class="dialog-footer"><button type="button" class="button secondary close-dialog" data-t="close"></button><button type="button" class="button primary" id="workflow-failure-edit" data-action="edit-project" data-t="editProject" hidden></button><button type="button" class="button primary" id="workflow-failure-settings" data-action="workflow-settings" data-t="settings" hidden></button></div>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-message"><div class="dialog-body"><p id="confirm-message"></p></div><div class="dialog-footer"><button type="button" class="button secondary close-dialog" data-t="cancel" autofocus></button><button type="button" class="button danger" id="confirm-action" data-t="confirmAction"></button></div></dialog>
   <dialog id="scanner-info-dialog" class="info-dialog" aria-labelledby="scanner-info-title">

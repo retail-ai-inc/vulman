@@ -1,5 +1,6 @@
 GO ?= go
 NODE ?= node
+PYTHON ?= python3
 BENCHTIME ?= 5x
 GOPATH ?= $(shell $(GO) env GOPATH)
 GOLANGCI_LINT_VERSION=latest
@@ -23,9 +24,12 @@ run:
 test:
 	$(GO) test -race -tags production ./...
 
-.PHONY: test-ui benchmark benchmark-ui
+.PHONY: test-ui test-tooling benchmark benchmark-ui
 test-ui:
-	$(NODE) --test scripts/test-ui*.cjs
+	$(NODE) tests/ui/run.cjs
+
+test-tooling:
+	$(PYTHON) -m unittest discover -s tests/tooling -t . -p 'test_*.py' -v
 
 benchmark:
 	$(GO) test -run '^$$' -bench '^BenchmarkWorkspace$$' -benchmem -benchtime=$(BENCHTIME) ./internal/store
