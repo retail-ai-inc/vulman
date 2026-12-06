@@ -616,7 +616,7 @@ func verifyLiveNetworkMapUI(t *testing.T, view NetworkMapView) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, "node", filepath.Join(root, "scripts", "test-live-network-map-ui.cjs"))
+	command := exec.CommandContext(ctx, "node", filepath.Join(root, "tests", "ui", "network-map", "live.cjs"))
 	command.Dir, command.Stdin, command.Stderr = root, bytes.NewReader(data), io.Discard
 	output, runErr := command.Output()
 	defer clear(output)

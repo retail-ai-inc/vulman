@@ -252,11 +252,12 @@ Default locations: macOS `~/Library/Application Support/Vulman`; Windows `%AppDa
 | --- | --- |
 | `make test` | Go tests with the race detector. |
 | `make test-ui` | UI behavior tests. |
+| `make test-tooling` | Release and OAuth configuration tests. |
 | `make check` | Go static checks (`go vet`). |
 | `make build` | Desktop executable in `dist/`. |
 | `make benchmark` / `make benchmark-ui` | Storage and UI benchmarks. |
 
-UI tests/benchmarks require Node.js; no npm dependencies. Live GCP tests are opt-in; setup variables are documented in the [integration tests](internal/infrastructure/live_gcp_test.go).
+UI and tooling tests are grouped by module in `tests/`; Go tests stay beside their packages. UI tests/benchmarks require Node.js; no npm dependencies. Live GCP tests are opt-in; setup variables are documented in the [integration tests](internal/infrastructure/live_gcp_test.go).
 
 ### UI translations
 

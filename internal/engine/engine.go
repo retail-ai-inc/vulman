@@ -382,6 +382,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 	ctx := sources.WithMode(control.Context(), mode)
 	selected := scope.project(p)
 	previous, preservedFindings := scope.findings(p, mode)
+	coverage := discoveryCoverage{}
 	all := []model.Finding{}
 	warnings := []string{}
 	warningMessages := []apperror.Message{}
@@ -418,6 +419,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 			stepID := "nvd:" + a.ID
 			tracker.start(stepID)
 			items, err := e.Sources.NVD(ctx, a, s, report(stepID))
+			coverage.record(a.ID, "NVD", err)
 			tracker.finish(stepID, severityCount(items, severity), err)
 			all = append(all, items...)
 
@@ -435,6 +437,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 			stepID := "osv:" + a.ID
 			tracker.start(stepID)
 			items, err := e.Sources.OSV(ctx, a, s, report(stepID))
+			coverage.record(a.ID, "OSV", err)
 			tracker.finish(stepID, severityCount(items, severity), err)
 			all = append(all, items...)
 
@@ -586,7 +589,7 @@ func (e *Engine) assess(p model.Project, s model.Settings, runID string, scope a
 		if successes == 0 && !usedData {
 			status = "failed"
 		}
-		all = appendPrior(all, previous, "", severity)
+		all = appendPrior(all, coverage.unassessed(previous, selected.Assets, s.Sources), "", severity)
 	}
 
 	if ctx.Err() != nil {

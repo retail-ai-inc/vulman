@@ -305,6 +305,13 @@ func (u *Updater) importFeed(ctx context.Context, feed Feed) error {
 		return apperror.New("nvd_stream_does_not_match_its_saved_checkpoint", "NVD stream does not match its saved checkpoint")
 	}
 	if processed != total {
+		if feed.Kind == "cpe" {
+			// A verified archive can still be an inconsistent upstream snapshot:
+			// all chunks may match their local counts while their shared total
+			// differs. Keep the staged generation unpublished and explain the
+			// discrepancy without suggesting that the active database is broken.
+			return apperror.Newf("cpe_dictionary_total_mismatch", "CPE dictionary contains %d records but declares %d. Retry after NIST refreshes its feed. Any previously published dictionary is retained.", processed, total)
+		}
 		return apperror.New("nvd_feed_is_missing_records_or_dictionary_chunks", "NVD feed is missing records or dictionary chunks")
 	}
 	if processed == 0 && !strings.EqualFold(feed.ID, "modified") {

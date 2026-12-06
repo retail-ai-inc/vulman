@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const {performance} = require('node:perf_hooks');
-const {app} = require('./ui-test-harness.cjs');
+const {app} = require('../tests/ui/helpers/ui-test-harness.cjs');
 
 const source = path.resolve(process.argv[2] || path.join(__dirname, '../cmd/vulman/ui/app.js'));
 const samples = 15;

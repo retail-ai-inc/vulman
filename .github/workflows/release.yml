@@ -58,14 +58,14 @@ jobs:
         id: version
         run: python scripts/release_workflow.py --github-output "$GITHUB_OUTPUT"
       - name: Test release tooling and Google sign-in configuration
-        run: python -m unittest discover -s scripts -p 'test_*.py' -v
+        run: python -m unittest discover -s tests/tooling -t . -p 'test_*.py' -v
       - name: Check out the exact source commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.version.outputs.commit }}
           persist-credentials: false
       - name: Test UI behavior
-        run: node --test scripts/test-ui*.cjs
+        run: make test-ui
 
   build:
     if: needs.validate.outputs.phase != 'readme'
